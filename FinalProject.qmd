@@ -13,14 +13,13 @@ format:
     center: false
     width: 1280
     height: 720
-    fontsize: 28px
+    fontsize: 26px
     smaller: true
-    code-fold: true
+    code-fold: false
     toc: true
     footer: "Data 607 - Final Project"
     embed-resources: true
 execute:
-  echo: false
   warning: false
   message: false
 ---
@@ -29,13 +28,11 @@ execute:
 
 I read a lot of romance. This year alone, romance accounted for nearly 70% of the books I've completed this year so far. With my exposure across bookish communities, I've heard that the sentiment that longer books are the better ones. A 500-page historical slow-burn might have room to actually build a relationship thoroughly enough to captivate readers, while a 190-page contemporary romance has limited time to make an impression. But a feeling spread across Reddit forums isn't evidence, so I wanted to check through this project.
 
+Through the OSEMN workflow, I will investigate in whether the time commitment of a longer `romance` book is associated with higher reader ratings. 
 If length and rating really are linked, that's useful to readers picking
-their next book and to writers deciding how long to make theirs. And if they're *not*
-linked, that's worth knowing too, because it's a belief a lot of romance readers hold.
+their next book and to writers deciding how long to make theirs. And if they're *not* linked, that's worth knowing too, because it's a belief a lot of romance readers hold.
 
-**What I expect to find.** A small positive relationship: longer books rated a little
-
-Through the OSEMN workflow, I will investigate in whether the time commitment of a longer `romance` book is associated with higher reader ratings. This project combines archived Goodreads ratings with page counts from Open Library. It examines the 100 most-rated eligible English-language books with a positive `romance` shelf count in the goodbooks-10k dataset. For clarity, this is a study of popular, romance-tagged books, not a representative sample of all romance novels or current Goodreads ratings.
+As a disclaimer, this is a study of popular, romance-tagged books, not a representative sample of all romance novels or current Goodreads ratings. 
 
 **Research question:** Among these books with available page counts, is book length associated with average reader rating?
 
@@ -50,7 +47,7 @@ This follows OSEMN: Obtain, Scrub, Explore, Model, and Interpret.
 2. **Clean and combine:** Find romance-tagged books, clean their ISBNs, and
    match the sources. Leave out books with missing or invalid page counts.
 3. **Explore:** Calculate a few summary statistics and make a histogram
-   of book lengths.
+   of book lengths to ensure the data is usable.
 4. **Analyze:** Use Spearman's correlation to check whether longer books
    tend to have higher or lower ratings.
 5. **Explain:** Use a scatterplot and the correlation results to answer
@@ -58,25 +55,15 @@ This follows OSEMN: Obtain, Scrub, Explore, Model, and Interpret.
    
 ### Data Sources
 
-| Source | Type | What I'll use |
-|---|---|---|
-| goodbooks-10k | CSV files | Titles, ratings, rating counts, and romance tags. |
-| Open Library | Web API returning JSON | Page counts for matching ISBNs. |
+I'll use two publicly accessible data sources. I'll use the **goodbooks-10k**,  a public dataset of the 10,000 most-rated books on Goodreads, which reads as CSV files. This source is helpful due to already providing the most-rated books, so I don't have to filter for my version of popularity. I'll use the *titles, ratings, rating counts, and romance tags* from the first data source. I'm also using the **Open Library API**, which returns JSON. *Page counts* that I can match to ISBNs isn't provided in goodbooks-10k, making the second data source handy for this analysis.
 
 ### Limitations
 
-| Challenge | How I'll handle it |
-|---|---|
-| Some ISBNs are missing or have lost leading zeros. | Read ISBNs as text, restore leading zeros, and leave out unusable values. |
-| Some books won't have a page count. | Report how many are missing and leave them out of the analysis. |
-| Editions can have different page counts. | Match by ISBN and use that edition's page count as an estimate of book length. |
-| Reader tags overlap. | Call these romance-tagged books, since romance might not be every book's main genre. |
-
+I expect to run into the issue of missing ISBNS and page counts from the data sources. To solve that issue, I'll report the missing ones and leave them out of the analysis. Also, I'm using an API as a data source, and sometimes calls can be slow, so I plan on saving my results to a CSV in order to reuse and avoid timeouts or slowdowns in data obtaining.
 
 ## Code
 
 ### Setup
-
 
 ```{r setup}
 # install.packages(c("tidyverse", "httr2", "jsonlite"))
