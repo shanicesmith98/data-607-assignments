@@ -11,24 +11,23 @@ format:
     show-slide-number: all
     transition: fade
     center: false
-    width: 1280
-    height: 720
-    fontsize: 26px
-    smaller: true
-    code-fold: false
-    toc: true
+    fontsize: 18px
+    code-fold: show
+    code-overflow: scroll
+    toc: false
     footer: "Data 607 - Final Project"
     embed-resources: true
 execute:
+  echo: true
   warning: false
   message: false
 ---
 
 ## Introduction
 
-I read a lot of romance. This year alone, romance accounted for nearly 70% of the books I've completed this year so far. With my exposure across bookish communities, I've heard that the sentiment that longer books are the better ones. A 500-page historical slow-burn might have room to actually build a relationship thoroughly enough to captivate readers, while a 190-page contemporary romance has limited time to make an impression. But a feeling spread across Reddit forums isn't evidence, so I wanted to check through this project.
+I read a lot of romance. This year alone, romance accounted for nearly 70% of the books I've completed so far. With my exposure across bookish communities, I've heard that the idea that longer books are the better ones. A 500-page historical slow-burn might have room to actually build a relationship thoroughly enough to captivate readers, while a 190-page contemporary romance has limited time to make an impression. But a feeling spread across Reddit forums isn't evidence, so I wanted to verify the sentiment through this project.
 
-Through the OSEMN workflow, I will investigate in whether the time commitment of a longer `romance` book is associated with higher reader ratings. 
+Through the OSEMN workflow, I will investigate whether the time commitment of a longer `romance` book is associated with higher reader ratings. 
 If length and rating really are linked, that's useful to readers picking
 their next book and to writers deciding how long to make theirs. And if they're *not* linked, that's worth knowing too, because it's a belief a lot of romance readers hold.
 
@@ -40,22 +39,22 @@ As a disclaimer, this is a study of popular, romance-tagged books, not a represe
 
 ## Approach
 
-This follows OSEMN: Obtain, Scrub, Explore, Model, and Interpret.
+This analysis follows OSEMN: Obtain, Scrub, Explore, Model, and Interpret.
 
 1. **Get the data:** Download the Goodreads CSV files and get page counts
    from the Open Library API.
-2. **Clean and combine:** Find romance-tagged books, clean their ISBNs, and
-   match the sources. Leave out books with missing or invalid page counts.
-3. **Explore:** Calculate a few summary statistics and make a histogram
-   of book lengths to ensure the data is usable.
-4. **Analyze:** Use Spearman's correlation to check whether longer books
-   tend to have higher or lower ratings.
-5. **Explain:** Use a scatterplot and the correlation results to answer
-   my question and discuss the limits of the data.
+2. **Clean and combine:** Find romance-tagged books and keep ISBNs as text.
+   Prefer a usable ISBN-13 and fall back to ISBN-10, then match the sources.
+   Leave out books with missing or invalid page counts.
+3. **Explore:** Calculate a few summary statistics, check whether my variables are
+   normally distributed, and make a histogram of book lengths to ensure the data is
+   usable.
+4. **Analyze:** Use Spearman's correlation to check whether longer books tend to have higher or lower ratings — overall, and separately within each subgenre. Then use a regression to express the effect in actual stars and to account for subgenre and popularity at the same time.
+5. **Explain:** Use a scatterplot and the correlation and regression results to answer my question and discuss the limits of the data.
    
 ### Data Sources
 
-I'll use two publicly accessible data sources. I'll use the **goodbooks-10k**,  a public dataset of the 10,000 most-rated books on Goodreads, which reads as CSV files. This source is helpful due to already providing the most-rated books, so I don't have to filter for my version of popularity. I'll use the *titles, ratings, rating counts, and romance tags* from the first data source. I'm also using the **Open Library API**, which returns JSON. *Page counts* that I can match to ISBNs isn't provided in goodbooks-10k, making the second data source handy for this analysis.
+I'll use two publicly accessible data sources. I'll use the **goodbooks-10k**,  a public dataset of the 10,000 most-rated books on Goodreads, which reads as CSV files (`books.csv`, `book_tags.csv`, `tags.csv`). This source is helpful due to already providing the most-rated books, so I don't have to filter for my version of popularity. I'll use the *titles, ratings, rating counts, and romance tags* from the first data source. I'm also using the **Open Library API**, which returns JSON. *Page counts* that I can match to ISBNs isn't provided in goodbooks-10k, making the second data source handy for this analysis.
 
 ### Limitations
 
@@ -63,59 +62,508 @@ I expect to run into the issue of missing ISBNS and page counts from the data so
 
 ## Code
 
-### Setup
+
 
 ```{r setup}
-# install.packages(c("tidyverse", "httr2", "jsonlite"))
+#| echo: false
 library(tidyverse)
-library(httr2)
-library(jsonlite)
-
-set.seed(1210)
-options(timeout = 120)
-
-genre <- "romance"
-
-dir.create(
-  "data/raw",
-  recursive = TRUE,
-  showWarnings = FALSE
-)
-
-dir.create(
-  "data/raw/romance",
-  recursive = TRUE,
-  showWarnings = FALSE
-)
-
-dir.create(
-  "data/processed/romance",
-  recursive = TRUE,
-  showWarnings = FALSE
-)
-
-dir.create(
-  "results/romance",
-  recursive = TRUE,
-  showWarnings = FALSE
-)
+library(jsonlite)    # read JSON from the Open Library API
+library(broom)       # turn model output into a tidy table
+library(gt)          # formatted tables
 
 theme_set(theme_minimal(base_size = 12))
+dir.create("data", showWarnings = FALSE)
 ```
 
-### Obtain
+### Obtain CSVs
+
+To keep the project reproducible, we build a helper function to get the 3 CSVs from the goodbooks-10k repo. The function checks whether I already saved the file, and if so, it reads the local copy; if not, the function downloads and saves the file.
+
+```{r obtain}
+get_csv <- function(name, col_types = NULL) {
+  local_path <- file.path("data", name)
+  if (file.exists(local_path)) {
+    return(read_csv(local_path, col_types = col_types, show_col_types = FALSE))
+  }
+  for (branch in c("master", "main")) {
+    url <- paste0("https://raw.githubusercontent.com/zygmuntz/goodbooks-10k/",
+                  branch, "/", name)
+    out <- tryCatch(read_csv(url, col_types = col_types, show_col_types = FALSE),
+                    error = function(e) NULL)
+    if (!is.null(out)) {
+      write_csv(out, local_path)
+      return(out)
+    }
+  }
+  stop("Couldn't download ", name,
+       ". Download the zip from the repo's Releases page and unzip the CSVs into data/.")
+}
+```
+
+
+
+When using the helper obtain CSV function, we force both ISBN columns to be read as text, not numbers.
+
+``` {r use-helper}
+books <- get_csv(
+  "books.csv",
+  col_types = cols(isbn = col_character(), isbn13 = col_character(),
+                   .default = col_guess())
+)
+book_tags <- get_csv("book_tags.csv")
+tags      <- get_csv("tags.csv")
+
+cat("books:", nrow(books), "| book_tags:", nrow(book_tags),
+    "| tags:", nrow(tags), "\n")
+```
+
+---
 
 ### Scrub
 
+```{r clean-isbns}
+clean_isbn <- function(x) {
+  x <- str_remove_all(str_to_upper(replace_na(x, "")), "[^0-9X]")
+  if_else(x == "", NA_character_, x)
+}
+
+books <- books |>
+  mutate(
+    isbn10 = clean_isbn(isbn),
+    # if a leading zero was lost somewhere upstream, put it back
+    isbn10 = if_else(!is.na(isbn10) & nchar(isbn10) < 10,
+                     str_pad(isbn10, 10, pad = "0"), isbn10),
+    isbn13 = clean_isbn(isbn13)
+  )
+
+cat("Usable ISBN-13s:", sum(nchar(books$isbn13) == 13, na.rm = TRUE),
+    "| usable ISBN-10s:", sum(nchar(books$isbn10) == 10, na.rm = TRUE), "\n")
+```
+
+---
+
+Here I have a relational join since the different CSVs read as relational tables. `book_tags` only stores tag ID numbers, so I attach `tags` to get readable names, then keep the books readers tagged `romance`. I also pick up a subgenre where one exists, because my second hypothesis is about subgenre. We also drop box sets to continue with single novels.
+
+```{r find-romance}
+tagged <- book_tags |>
+  left_join(tags, by = "tag_id")
+
+romance_ids <- tagged |>
+  filter(tag_name == "romance") |>
+  distinct(goodreads_book_id)
+
+subgenre_tags <- c("historical-romance", "paranormal-romance", "contemporary-romance",
+                   "romantic-suspense", "regency-romance", "fantasy-romance")
+
+subgenres <- tagged |>
+  filter(tag_name %in% subgenre_tags) |>
+  slice_max(count, n = 1, by = goodreads_book_id, with_ties = FALSE) |>
+  select(goodreads_book_id, subgenre = tag_name)
+
+box_set_words <- regex("box(ed)? set|complete|collection|trilogy|omnibus|#\\d+-\\d+",
+                       ignore_case = TRUE)
+
+romance <- books |>
+  inner_join(romance_ids, by = "goodreads_book_id") |>
+  left_join(subgenres, by = "goodreads_book_id") |>
+  mutate(subgenre = replace_na(subgenre, "general romance")) |>
+  filter(!str_detect(title, box_set_words))
+
+cat("Romance books after dropping box sets:", nrow(romance), "\n")
+count(romance, subgenre, sort = TRUE)
+```
+
+---
+
+### Obtain Pt. 2 (API)
+
+Instead of one request per book, I send up to **100 ISBNs in a single request** using Open Library's `bibkeys` parameter. That turns roughly a thousand requests into about ten, which is what keeps this from timing out.
+
+For each book I try the **ISBN-13 first and fall back to the ISBN-10**, which gets me more matches than either would alone. ISBNs that Open Library doesn't hold simply don't come back — those become my missing data, and I report them rather than hide them.
+
+```{r api}
+# which ISBN to look up for each book: 13 first, then 10
+lookup <- romance |>
+  mutate(
+    isbn_used = if_else(nchar(isbn13) == 13, "ISBN-13", "ISBN-10", missing = "ISBN-10"),
+    bibkey    = case_when(
+      nchar(isbn13) == 13 ~ paste0("ISBN:", isbn13),
+      nchar(isbn10) == 10 ~ paste0("ISBN:", isbn10),
+      .default = NA_character_
+    )
+  ) |>
+  filter(!is.na(bibkey)) |>
+  distinct(goodreads_book_id, isbn_used, bibkey)
+
+cat("Books I can look up:", nrow(lookup), "of", nrow(romance), "\n")
+count(lookup, isbn_used)
+
+# ask the API about one batch of up to 100 ISBNs
+get_pages_batch <- function(bibkeys) {
+  url <- paste0("https://openlibrary.org/api/books",
+                "?bibkeys=", paste(bibkeys, collapse = ","),
+                "&format=json&jscmd=data")
+
+  Sys.sleep(1)   # pausing one second between batches
+  res <- tryCatch(jsonlite::fromJSON(url, simplifyVector = FALSE),
+                  error = function(e) NULL)
+
+  if (is.null(res) || length(res) == 0) {
+    return(tibble(bibkey = character(), pages = numeric()))
+  }
+
+  tibble(
+    bibkey = names(res),
+    pages  = map_dbl(res, function(book) {
+      p <- book$number_of_pages
+      if (is.null(p)) NA_real_ else as.numeric(p)
+    })
+  )
+}
+
+pages_cache <- "data/openlibrary_pages.csv"
+
+if (file.exists(pages_cache)) {
+  pages_data <- read_csv(pages_cache, show_col_types = FALSE)
+  cat("Read page counts from my saved file.\n")
+} else {
+  cat("Calling the API in batches of 100 - only happens the first time.\n")
+  batches   <- split(lookup$bibkey, ceiling(seq_along(lookup$bibkey) / 100))
+  pages_data <- map(batches, get_pages_batch, .progress = TRUE) |> list_rbind()
+  write_csv(pages_data, pages_cache)
+}
+
+cat("Records returned:", nrow(pages_data),
+    "| with a page count:", sum(!is.na(pages_data$pages)), "\n")
+```
+
+---
+
+### Combine
+
+```{r combine}
+rom <- romance |>
+  left_join(lookup,     by = "goodreads_book_id") |>
+  left_join(pages_data, by = "bibkey") |>
+  mutate(
+    # page counts outside this range are almost certainly bad records
+    pages_valid = pages >= 80 & pages <= 1200,
+    pages       = if_else(pages_valid, pages, NA_real_)
+  )
+
+analysis <- rom |>
+  filter(!is.na(pages), !is.na(average_rating)) |>
+  mutate(
+    # transformation #2: four equal-sized length groups, plus pages in hundreds
+    length_group = factor(ntile(pages, 4),
+                          labels = c("shortest 25%", "2nd quarter",
+                                     "3rd quarter", "longest 25%")),
+    pages_100    = pages / 100
+  )
+
+cat("Books in the final analysis:", nrow(analysis), "\n")
+```
+
+---
+
+### Where my books went
+
+My limitations section said I'd report the missing ones rather than hide them. Here they
+are.
+
+```{r missing-report}
+tibble(
+  Stage = c("Romance books (after dropping box sets)",
+            "Had a usable ISBN-13 or ISBN-10",
+            "API returned a page count",
+            "Page count was plausible (80-1200)"),
+  Books = c(nrow(romance),
+            nrow(lookup),
+            sum(!is.na(rom$pages_valid)),
+            nrow(analysis))
+) |>
+  mutate(`% of romance books` = Books / nrow(romance)) |>
+  gt() |>
+  fmt_percent(columns = `% of romance books`, decimals = 1) |>
+  tab_header(
+    title    = "How many books survived each step",
+    subtitle = "Anything lost here is missing data I disclose, not data I ignore"
+  )
+```
+
+---
+
 ### Explore
+
+#### Summary
+
+This one table **describes and validates** my data, and it's what justifies the method I
+use next. Pearson's correlation assumes a straight-line relationship between roughly
+bell-shaped variables. Spearman's doesn't — it only compares the *order* of values, so
+lopsided data doesn't bother it. So before picking one, I check.
+
+**Skewness** measures lopsidedness: 0 is perfectly symmetric, positive means a long tail
+stretching right. The **Shapiro-Wilk test** asks whether a variable could plausibly have
+come from a normal distribution; a small p-value means no, it couldn't.
+
+```{r explore-stats}
+skewness <- function(x) mean((x - mean(x))^3) / sd(x)^3
+
+describe_var <- function(x, label) {
+  tibble(
+    Variable         = label,
+    Min              = min(x),
+    Median           = median(x),
+    Mean             = mean(x),
+    Max              = max(x),
+    SD               = sd(x),
+    Skewness         = skewness(x),
+    # shapiro.test refuses samples larger than 5000
+    `Shapiro-Wilk p` = if (length(x) <= 5000) shapiro.test(x)$p.value else NA_real_
+  )
+}
+
+bind_rows(
+  describe_var(analysis$pages,          "Page count"),
+  describe_var(analysis$average_rating, "Average rating")
+) |>
+  gt() |>
+  fmt_number(columns = c(Min, Median, Mean, Max, SD, Skewness), decimals = 3) |>
+  fmt_scientific(columns = `Shapiro-Wilk p`, decimals = 2) |>
+  tab_header(
+    title    = "Summary statistics and normality check",
+    subtitle = "A small p-value means the variable isn't normal, so I use Spearman"
+  )
+```
+
+Two things to notice. First, the standard deviation of rating is tiny — popular romance
+books nearly all sit in a narrow band, so whatever relationship I find will be small in
+absolute terms, and I need that context so I don't overstate it. Second, this result tells
+me Spearman is the safer correlation, but it does **not** disqualify the regression in
+§6.3: regression assumptions are about the model's leftover errors, not about whether the
+variables themselves are bell-shaped.
+
+---
+
+#### Histogram of book lengths
+
+```{r fig-histogram}
+#| fig-cap: "Distribution of page counts across popular romance books. The dashed line marks the median. The long right tail is what the skewness number above is describing."
+ggplot(analysis, aes(x = pages)) +
+  geom_histogram(binwidth = 25, fill = "darkorchid4", colour = "white") +
+  geom_vline(xintercept = median(analysis$pages),
+             linetype = "dashed", colour = "firebrick", linewidth = 0.8) +
+  annotate("text", x = median(analysis$pages) + 20, y = Inf,
+           vjust = 2, hjust = 0,
+           label = paste("median =", median(analysis$pages), "pages"),
+           colour = "firebrick", size = 3.4) +
+  labs(title = "How long are popular romance books?",
+       x = "Pages", y = "Number of books")
+```
+
+---
 
 ### Model
 
+#### Spearman's correlation, overall
+
+Spearman's rho runs from −1 to +1. Zero means no relationship, positive means longer
+books tend to be rated higher. The p-value is the chance of seeing a pattern this strong if there were really no relationship at all.
+
+```{r spearman}
+sp <- cor.test(analysis$pages, analysis$average_rating,
+               method = "spearman", exact = FALSE)
+
+tibble(
+  `Spearman's rho` = unname(sp$estimate),
+  `p-value`        = sp$p.value,
+  Books            = nrow(analysis)
+) |>
+  gt() |>
+  fmt_number(columns = `Spearman's rho`, decimals = 3) |>
+  fmt_scientific(columns = `p-value`, decimals = 2) |>
+  tab_header(
+    title    = "Is book length associated with average rating?",
+    subtitle = "Spearman's rank correlation across all popular romance books"
+  )
+```
+
+
+---
+
+#### Median rating by length group
+
+```{r by-group}
+analysis |>
+  summarise(
+    Books           = n(),
+    `Median pages`  = median(pages),
+    `Median rating` = median(average_rating),
+    `Mean rating`   = mean(average_rating),
+    .by = length_group
+  ) |>
+  arrange(`Median pages`) |>
+  gt() |>
+  cols_label(length_group = "Length group") |>
+  fmt_number(columns = c(`Median rating`, `Mean rating`), decimals = 3) |>
+  tab_header(title = "Average rating by book length")
+```
+
+---
+
+#### Spearman's correlation within each subgenre
+
+This tests my second hypothesis. Subgenres have very different normal lengths, so if the overall correlation is really just subgenre showing through, running the same test
+*inside* each subgenre should push rho toward zero.
+
+```{r spearman-by-subgenre}
+big_subgenres <- analysis |> filter(n() >= 30, .by = subgenre)
+
+big_subgenres |>
+  summarise(
+    Books            = n(),
+    `Median pages`   = median(pages),
+    `Spearman's rho` = cor(pages, average_rating, method = "spearman"),
+    `p-value`        = cor.test(pages, average_rating,
+                                method = "spearman", exact = FALSE)$p.value,
+    .by = subgenre
+  ) |>
+  arrange(desc(`Spearman's rho`)) |>
+  gt() |>
+  cols_label(subgenre = "Subgenre") |>
+  fmt_number(columns = c(`Median pages`, `Spearman's rho`), decimals = 3) |>
+  fmt_number(columns = `p-value`, decimals = 4) |>
+  tab_header(
+    title    = "The same test, run inside each subgenre",
+    subtitle = paste0("Overall rho was ", round(sp$estimate, 3),
+                      ". Only subgenres with at least 30 books.")
+  )
+```
+
+---
+
+#### Regression: how big is this in actual stars?
+
+Correlation says whether a relationship exists. Regression says **how much rating changes
+per 100 pages**, and lets me account for subgenre directly instead of one group at a
+time. Two models: length alone, then length plus subgenre. If the length effect shrinks
+between them, my second hypothesis was right.
+
+```{r regression}
+simple   <- lm(average_rating ~ pages_100, data = big_subgenres)
+adjusted <- lm(average_rating ~ pages_100 + subgenre, data = big_subgenres)
+
+bind_rows(
+  tidy(simple,   conf.int = TRUE) |> mutate(Model = "Length only"),
+  tidy(adjusted, conf.int = TRUE) |> mutate(Model = "Length + subgenre")
+) |>
+  filter(term == "pages_100") |>
+  select(Model, estimate, conf.low, conf.high, p.value) |>
+  gt() |>
+  cols_label(estimate = "Stars per 100 pages",
+             conf.low = "95% low", conf.high = "95% high", p.value = "p") |>
+  fmt_number(columns = c(estimate, conf.low, conf.high), decimals = 4) |>
+  fmt_number(columns = p.value, decimals = 4) |>
+  tab_header(
+    title    = "How much does 100 extra pages move a book's rating?",
+    subtitle = "Same question, before and after accounting for subgenre"
+  )
+
+cat("Variation in ratings explained by length alone:",
+    scales::percent(summary(simple)$r.squared,   accuracy = 0.1), "\n")
+cat("Variation explained once subgenre is added:   ",
+    scales::percent(summary(adjusted)$r.squared, accuracy = 0.1), "\n")
+```
+
+Two things to read off this table. Does the **95% range cross zero?** If it does, I can't
+claim an effect at all, whatever the point estimate says. And does the estimate **shrink
+between the two rows?** If it drops a lot, the plain relationship was mostly subgenre
+wearing a disguise.
+
+---
+
 ### Interpret
 
-## Conclusions
+#### The scatterplot
+
+```{r}
+#| label: fig-scatter
+#| fig-cap: "Every book in the analysis. Each dot is one book. The purple line is a flexible trend line that follows whatever shape is actually in the data instead of forcing a straight line through it."
+ggplot(analysis, aes(x = pages, y = average_rating)) +
+  geom_point(alpha = 0.35, colour = "grey35") +
+  geom_smooth(method = "loess", formula = y ~ x, se = TRUE,
+              colour = "darkorchid4", fill = "darkorchid4", alpha = 0.2) +
+  labs(
+    title    = "Book length vs. average rating",
+    subtitle = paste0("Popular romance books, n = ", nrow(analysis),
+                      ", Spearman's rho = ", round(sp$estimate, 3)),
+    x = "Pages", y = "Average Goodreads rating"
+  )
+```
+
+---
+
+```{r}
+#| label: fig-scatter-subgenre
+#| fig-cap: "The same data split by subgenre. If the panels sit at different heights but each trend line is flat, then the overall relationship was subgenre, not length."
+ggplot(big_subgenres, aes(x = pages, y = average_rating)) +
+  geom_point(alpha = 0.35, colour = "grey35") +
+  geom_smooth(method = "lm", formula = y ~ x, se = TRUE, colour = "darkorchid4") +
+  facet_wrap(~ subgenre) +
+  labs(title = "Length vs. rating inside each subgenre",
+       x = "Pages", y = "Average rating")
+```
+
+---
+
+#### Conclusion
+
+```{r}
+#| label: answer-numbers
+#| echo: false
+cat(sprintf("Spearman's rho: %+.3f (p = %.3g, n = %d)\n",
+            sp$estimate, sp$p.value, nrow(analysis)))
+cat(sprintf("Ratings range %.2f to %.2f, SD = %.3f\n",
+            min(analysis$average_rating), max(analysis$average_rating),
+            sd(analysis$average_rating)))
+cat(sprintf("Regression, length only:   %+.4f stars per 100 pages\n",
+            coef(simple)["pages_100"]))
+cat(sprintf("Regression, with subgenre: %+.4f stars per 100 pages (95%% CI %.4f to %.4f)\n",
+            coef(adjusted)["pages_100"],
+            confint(adjusted)["pages_100", 1],
+            confint(adjusted)["pages_100", 2]))
+```
+
+
+
+---
+
+#### Challenges
+
+**The ISBNs.** Read straight out of the CSV, R treats them as numbers, and that quietly
+destroys them — long values turn into scientific notation and any leading zero
+disappears. Every single API lookup came back empty before I noticed. The fix was forcing
+both ISBN columns to be read as text at import time with `col_types`, then stripping out
+hyphens and padding short ISBN-10s back to ten characters.
+
+The second surprise was how many books the API simply doesn't have. An ISBN match is
+exact, which is great when it works, but a goodbooks-10k ISBN points at one specific
+edition, and Open Library doesn't hold every edition ever printed. My "where my books
+went" table shows the real cost. Rather than quietly dropping them, I report the count at
+every stage, because losing a third of your sample is a result in its own right.
+
+#### Considerations
+- I only used data that included only *popular* books. Among all romance novels the answer could be different.
+- Page count isn't word count. As also a graphic / comic book reader, I've learned that font size, trim size, and formatting all shift page counts around for the same text.
+- The page count I have belongs to one edition, not to the book in the abstract.
+- Goodreads raters chose to read these books. People who dislike long books mostly don't finish them and don't rate them, which tilts the ratings on long books upward.
+- This is an association, not a cause. Publishers may simply give more pages to authors who already have a devoted following.
+
+---
 
 ## Credit
 
 - [goodbooks-10k: data and license](https://github.com/zygmuntz/goodbooks-10k)
 - [Open Library Books API](https://openlibrary.org/dev/docs/api/books)
+- [R documentation for linear regression](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/lm.html)
+- [broom regression tables](https://broom.tidymodels.org/reference/tidy.lm.html)
